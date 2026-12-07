@@ -31,11 +31,36 @@ status() {
 }
 
 recreate_vpn() {
+  cleanup_tmp
   # podman won't replace gluetun while apps share its network namespace:
   # remove them, recreate gluetun, then bring them back on the new namespace
   compose rm -sf "${VPN_SHARED[@]}"
   compose up -d --force-recreate gluetun
   compose up -d "${VPN_SHARED[@]}"
+}
+
+cleanup_tmp() {
+  # an interrupted compose recreate leaves its new container under a temp name
+  # (<12 hex>_<service>); drop them so the next "up" creates clean ones
+  local c
+  for c in $(podman ps -a --format '{{.Names}}' | grep -E '^[0-9a-f]{12}_' || true); do
+    if [[ " ${SERVICES[*]} " == *" ${c#*_} "* ]]; then podman rm -f "$c" >/dev/null; fi
+  done
+}
+
+needs_update() {  # running container's image differs from the local tag
+  local run_id cur_id
+  run_id=$(podman inspect -f '{{.Image}}' "$1" 2>/dev/null || true)
+  cur_id=$(podman image inspect -f '{{.Id}}' "$(image_of "$1")" 2>/dev/null || true)
+  [[ -z "$run_id" || ( -n "$cur_id" && "$run_id" != "$cur_id" ) ]]
+}
+
+update_all() {
+  cleanup_tmp
+  compose pull
+  # gluetun can't be replaced in place while the VPN apps share its network
+  needs_update gluetun && recreate_vpn
+  compose up -d --remove-orphans
 }
 
 mount_ha() {
@@ -45,7 +70,7 @@ mount_ha() {
 }
 
 case "${1:-status}" in
-  up) mount_ha; compose up -d --remove-orphans ;;
+  up) mount_ha; cleanup_tmp; compose up -d --remove-orphans ;;
   recreate-vpn) recreate_vpn ;;
   vpn) shift; exec "$DIR/vpnctl.py" "$@" ;;
   down) compose down ;;
@@ -57,8 +82,9 @@ case "${1:-status}" in
   update)
     target="${2:?service or all}"
     if [[ "$target" == all ]]; then
-      compose pull && compose up -d
+      update_all
     else
+      cleanup_tmp
       podman pull -q "$(image_of "$target")" >/dev/null
       if [[ "$target" == gluetun ]]; then
         recreate_vpn
