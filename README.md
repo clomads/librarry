@@ -63,6 +63,14 @@ cd app && npm install && ./librarry-launch.sh
 
 Opening the app starts the containers. Data lives in `~/media`; app configs in `~/.local/share/library-stack/`.
 
+## Updates
+
+The Updates page in the menu checks each container's image (`stackctl.sh check`) and updates one app (`stackctl.sh update <service>`) or everything (`stackctl.sh update all`).
+
+Gluetun is special: the download apps share its network namespace, and Podman won't remove a container that others depend on. So whenever Gluetun gets a new image, `stackctl.sh` removes the VPN apps, recreates Gluetun, then brings them back on the new tunnel. Expect a short download pause when that happens.
+
+If an update is interrupted, compose can leave half-created containers named `<12 hex chars>_<service>`. `stackctl.sh` removes these before every `up` and `update`, so running "Update everything" again repairs the stack.
+
 ## Layout
 
 ```
